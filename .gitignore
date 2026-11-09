@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+state.json
+state.json.tmp
+state.json.corrupt.bak
+appsettings.Production.json
+*.log
