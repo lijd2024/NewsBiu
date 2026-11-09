@@ -45,10 +45,15 @@ public sealed class PushPipeline
     public async Task<int> RunAsync(bool dryRun, IReadOnlyList<string>? sourceOverride, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
-        var sources = ResolveSources(sourceOverride);
-        if (sources.Count == 0)
+        var columns = ResolveColumns(sourceOverride);
+        var allSourceIds = columns
+            .SelectMany(c => c.Sources)
+            .Select(s => s.Id)
+            .Distinct()
+            .ToList();
+        if (allSourceIds.Count == 0)
         {
-            _logger.LogError("未配置任何新闻源，请检查 appsettings.json 的 NewsNow:Sources");
+            _logger.LogError("未配置任何新闻源，请检查 appsettings.json 的 NewsNow:Realtime/Hottest/Updated");
             return 1;
         }
 
@@ -63,61 +68,88 @@ public sealed class PushPipeline
         var now = DateTimeOffset.Now;
         var cutoff = now.AddHours(-Math.Max(1, inc.LookbackHours));
 
-        _logger.LogInformation("开始运行：{Count} 个新闻源，回看 {Hours} 小时，状态文件 {Path}",
-            sources.Count, inc.LookbackHours, _state.ResolvedPath);
+        _logger.LogInformation("开始运行：{Columns} 个栏目 {Sources} 个新闻源，回看 {Hours} 小时，状态文件 {Path}",
+            columns.Count, allSourceIds.Count, inc.LookbackHours, _state.ResolvedPath);
 
-        var fetched = await _client.FetchAllAsync(sources.Select(s => s.Id).ToList(), ct);
+        var fetched = await _client.FetchAllAsync(allSourceIds, ct);
 
-        var groups = new List<NewsGroup>();
-        foreach (var source in sources)
+        var runCollected = new Dictionary<string, HashSet<string>>();
+        var newsColumns = new List<NewsColumn>();
+        foreach (var column in columns)
         {
-            if (!fetched.TryGetValue(source.Id, out var items) || items.Count == 0)
+            var groups = new List<NewsGroup>();
+            var columnNewCount = 0;
+            foreach (var source in column.Sources)
             {
-                _logger.LogWarning("源 {Name}（{Id}）本轮获取失败或为空，跳过", source.DisplayName, source.Id);
-                continue;
-            }
-
-            var seen = _state.GetSeenIds(source.Id);
-            var fresh = new List<(SourceItem Item, string Key)>();
-            foreach (var item in items)
-            {
-                if (string.IsNullOrWhiteSpace(item.Title))
+                if (!fetched.TryGetValue(source.Id, out var items) || items.Count == 0)
                 {
+                    _logger.LogWarning("源 {Name}（{Id}）本轮获取失败或为空，跳过", source.DisplayName, source.Id);
                     continue;
                 }
 
-                var key = ItemKey(item);
-                if (!seen.Contains(key))
+                var seen = _state.GetSeenIds(source.Id);
+                if (!runCollected.TryGetValue(source.Id, out var collected))
                 {
-                    fresh.Add((item, key));
+                    collected = [];
+                    runCollected[source.Id] = collected;
+                }
+
+                var fresh = new List<(SourceItem Item, string Key)>();
+                foreach (var item in items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Title))
+                    {
+                        continue;
+                    }
+
+                    var key = ItemKey(item);
+                    if (!seen.Contains(key) && !collected.Contains(key))
+                    {
+                        fresh.Add((item, key));
+                    }
+                }
+
+                var toPush = fresh
+                    .Where(f => !f.Item.PubDate.HasValue || f.Item.PubDate.Value >= cutoff)
+                    .ToList();
+
+                if (_state.IsFirstRun(source.Id) && inc.FirstRunSeedOnly)
+                {
+                    _logger.LogInformation("源 {Name}：首次运行，记录 {Total} 条基线，不推送", source.DisplayName, items.Count);
+                }
+                else if (toPush.Count > 0)
+                {
+                    groups.Add(new NewsGroup { SourceName = source.DisplayName, Items = toPush.Select(f => f.Item).ToList() });
+                    columnNewCount += toPush.Count;
+                    _logger.LogInformation("源 {Name}：共 {Total} 条，新增 {New} 条", source.DisplayName, items.Count, toPush.Count);
+                }
+                else
+                {
+                    _logger.LogInformation("源 {Name}：共 {Total} 条，无新增", source.DisplayName, items.Count);
+                }
+
+                if (!dryRun)
+                {
+                    _state.MarkSeen(source.Id, fresh.Select(f => f.Key));
+                }
+
+                foreach (var f in fresh)
+                {
+                    collected.Add(f.Key);
                 }
             }
 
-            var toPush = fresh
-                .Where(f => !f.Item.PubDate.HasValue || f.Item.PubDate.Value >= cutoff)
-                .ToList();
-
-            if (_state.IsFirstRun(source.Id) && inc.FirstRunSeedOnly)
+            if (groups.Count > 0)
             {
-                _logger.LogInformation("源 {Name}：首次运行，记录 {Total} 条基线，不推送", source.DisplayName, items.Count);
-            }
-            else if (toPush.Count > 0)
-            {
-                groups.Add(new NewsGroup { SourceName = source.DisplayName, Items = toPush.Select(f => f.Item).ToList() });
-                _logger.LogInformation("源 {Name}：共 {Total} 条，新增 {New} 条", source.DisplayName, items.Count, toPush.Count);
-            }
-            else
-            {
-                _logger.LogInformation("源 {Name}：共 {Total} 条，无新增", source.DisplayName, items.Count);
-            }
-
-            if (!dryRun)
-            {
-                _state.MarkSeen(source.Id, fresh.Select(f => f.Key));
+                newsColumns.Add(new NewsColumn { ColumnName = column.DisplayName, Groups = groups });
+                if (column.DisplayName is not null)
+                {
+                    _logger.LogInformation("栏目 {Column}：{Sources} 个来源，新增 {Count} 条", column.DisplayName, groups.Count, columnNewCount);
+                }
             }
         }
 
-        var newItemCount = groups.Sum(g => g.Items.Count);
+        var newItemCount = newsColumns.SelectMany(c => c.Groups).Sum(g => g.Items.Count);
         if (newItemCount == 0)
         {
             _logger.LogInformation("本轮无新增新闻");
@@ -135,7 +167,7 @@ public sealed class PushPipeline
             return 0;
         }
 
-        var batches = _builder.BuildBatches(groups, now, _wechat.Value.MaxBytesPerMessage, app.MaxTitleLength);
+        var batches = _builder.BuildBatches(newsColumns, now, _wechat.Value.MaxBytesPerMessage, app.MaxTitleLength);
         _logger.LogInformation("共 {Count} 条新增，拆分为 {Batches} 条消息", newItemCount, batches.Count);
 
         if (dryRun)
@@ -178,15 +210,28 @@ public sealed class PushPipeline
         return 2;
     }
 
-    private IReadOnlyList<SourceConfig> ResolveSources(IReadOnlyList<string>? sourceOverride)
+    private IReadOnlyList<ColumnSources> ResolveColumns(IReadOnlyList<string>? sourceOverride)
     {
         if (sourceOverride is { Count: > 0 })
         {
-            return sourceOverride.Select(id => new SourceConfig { Id = id }).ToList();
+            var sources = sourceOverride
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => new SourceConfig { Id = id })
+                .ToList();
+            return [new ColumnSources(null, sources)];
         }
 
-        return _newsNow.Value.Sources.Where(s => !string.IsNullOrWhiteSpace(s.Id)).ToList();
+        var options = _newsNow.Value;
+        return
+        [
+            new(options.Realtime.Name ?? "⚡ 实时", Valid(options.Realtime.Sources)),
+            new(options.Hottest.Name ?? "🔥 最热", Valid(options.Hottest.Sources)),
+            new(options.Updated.Name ?? "🔄 更新", Valid(options.Updated.Sources)),
+        ];
     }
+
+    private static List<SourceConfig> Valid(List<SourceConfig> sources)
+        => sources.Where(s => !string.IsNullOrWhiteSpace(s.Id)).ToList();
 
     private static string ItemKey(SourceItem item)
     {
@@ -201,4 +246,6 @@ public sealed class PushPipeline
 
     private static string BuildNoNewsMessage(DateTimeOffset now)
         => $"## 📰 NewsBiu 新闻增量\n> {now:yyyy-MM-dd HH:mm}\n\n本轮无新增新闻。";
+
+    private sealed record ColumnSources(string? DisplayName, IReadOnlyList<SourceConfig> Sources);
 }

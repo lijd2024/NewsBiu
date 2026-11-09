@@ -19,6 +19,17 @@ public sealed class NewsNowOptions
 
     public int MaxRetries { get; set; } = 3;
 
+    public ColumnConfig Realtime { get; set; } = new();
+
+    public ColumnConfig Hottest { get; set; } = new();
+
+    public ColumnConfig Updated { get; set; } = new();
+}
+
+public sealed class ColumnConfig
+{
+    public string? Name { get; set; }
+
     public List<SourceConfig> Sources { get; set; } = [];
 }
 

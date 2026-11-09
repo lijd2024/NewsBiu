@@ -6,7 +6,11 @@
 
 ## 功能
 
-- 从 NewsNow 获取可配置的新闻源（财联社、爱奇艺、微博、IT之家等 50+ 源）
+- 从 NewsNow 获取可配置的新闻源，三个栏目对应站点三个页面、独立配置：
+  - **实时**（[/c/realtime](https://newsnow.busiyi.world/c/realtime)）：财联社电报、华尔街见闻快讯、金十、IT之家等快讯类
+  - **最热**（[首页](https://newsnow.busiyi.world)）：微博、百度、知乎、爱奇艺等热榜类
+  - **更新**（[/c/updated](https://newsnow.busiyi.world/c/updated)）：freebuf、hackernews、kaopu 等官方更新列表
+- 推送消息按栏目分组渲染，支持跨栏目去重（同一源多处配置只推一次）
 - 基于本地状态文件的增量去重，只推送**没推过**的新闻
 - 24 小时回看窗口，过滤陈旧新闻
 - 企业微信 markdown 消息推送，超长自动分批（4096 字节限制）
@@ -38,7 +42,7 @@ dotnet run -c Release --
 | 节 | 键 | 说明 | 默认 |
 |---|---|---|---|
 | `NewsNow` | `BaseUrl` | NewsNow 站点地址 | `https://newsnow.busiyi.world` |
-| | `Sources` | 新闻源列表，`Id` 必填、`Name` 为推送时的显示名 | 财联社等 3 个 |
+| | `Realtime` / `Hottest` / `Updated` | 三个栏目各自独立配置：`Name` 为推送消息中的栏目标题（默认 ⚡ 实时 / 🔥 最热 / 🔄 更新），`Sources` 为该栏目的新闻源列表（`Id` 必填、`Name` 为显示名） | 各 3 个源 |
 | | `TimeoutSeconds` / `MaxRetries` | HTTP 超时与重试 | 30 / 3 |
 | `WeChatWork` | `WebhookUrl` | 企业微信机器人 Webhook 地址 | 空 |
 | | `MaxBytesPerMessage` | 单条消息字节上限（微信限制 4096） | 3800 |
@@ -70,32 +74,65 @@ echo '{ "WeChatWork": { "WebhookUrl": "https://qyapi.weixin.qq.com/cgi-bin/webho
 
 ## 可用新闻源 ID
 
-均已在本部署实测可用。更多源可查看 NewsNow 站点左侧栏（`https://newsnow.busiyi.world`）对应 URL 中的源 ID。
+三个栏目对应 NewsNow 三个页面，源可自由放入任一栏目（同一源多处配置只会推送一次）。完整目录也写在 `appsettings.json` 注释中。
 
-| 分类 | ID | 名称 |
-|---|---|---|
-| 财经 | `cls-telegraph` | 财联社电报 |
-| | `cls-depth` / `cls-hot` | 财联社深度 / 热门 |
-| | `wallstreetcn-quick` | 华尔街见闻快讯 |
-| | `jin10` | 金十数据 |
-| | `gelonghui` | 格隆汇 |
-| | `xueqiu-hotstock` | 雪球热股 |
-| | `fastbull-express` / `mktnews-flash` | 法布财经 / MKTNews 快讯 |
-| 热榜 | `weibo` | 微博实时热点 |
-| | `baidu` / `douyin` / `toutiao` / `zhihu` | 百度 / 抖音 / 头条 / 知乎 |
-| | `thepaper` / `ifeng` / `tencent-hot` | 澎湃 / 凤凰网 / 腾讯新闻 |
-| | `bilibili-hot-search` / `tieba` | B站热搜 / 贴吧 |
-| 科技 | `ithome` / `sspai` / `juejin` / `solidot` | IT之家 / 少数派 / 掘金 / Solidot |
-| | `v2ex-share` / `github-trending-today` | V2EX / GitHub Trending |
-| | `hackernews` / `producthunt` / `aihot` | HN / PH / AI热榜 |
-| 国际 | `zaobao` / `cankaoxiaoxi` | 联合早报 / 参考消息 |
-| | `sputniknewscn` / `kaopu` | 卫星通讯社 / 靠谱新闻 |
-| 影视 | `iqiyi-hot-ranklist` | 爱奇艺热搜 |
-| | `qqvideo-tv-hotsearch` / `douban` | 腾讯视频 / 豆瓣电影 |
-| 其他 | `steam` / `hupu` / `dongqiudi` / `nowcoder` | Steam / 虎扑 / 懂球帝 / 牛客 |
-| | `freebuf` / `coolapk` / `chongbuluo-latest` | Freebuf / 酷安 / 虫部落 |
+### ⚡ 实时（`Realtime`，对应 /c/realtime）
 
-注意：`36kr`、`kuaishou`、`linuxdo`、`bilibili-hot-video` 等源在该部署被禁用（服务端 500），请勿配置。
+| ID | 名称 |
+|---|---|
+| `cls-telegraph` | 财联社电报 |
+| `wallstreetcn-quick` | 华尔街见闻快讯 |
+| `jin10` | 金十数据 |
+| `ithome` | IT之家 |
+| `zaobao` | 联合早报 |
+| `aihot` | AI热榜 |
+| `gelonghui` | 格隆汇 |
+| `fastbull-express` | 法布财经快讯 |
+| `dongqiudi` | 懂球帝 |
+| `pcbeta-windows11` | 远景论坛 Win11 |
+
+### 🔥 最热（`Hottest`，对应首页）
+
+| ID | 名称 |
+|---|---|
+| `weibo` / `baidu` / `douyin` / `toutiao` / `zhihu` | 微博 / 百度 / 抖音 / 头条 / 知乎 |
+| `thepaper` / `ifeng` / `tencent-hot` / `bilibili-hot-search` / `tieba` | 澎湃 / 凤凰 / 腾讯新闻 / B站热搜 / 贴吧 |
+| `iqiyi-hot-ranklist` / `qqvideo-tv-hotsearch` / `douban` | 爱奇艺 / 腾讯视频 / 豆瓣电影 |
+| `xueqiu-hotstock` / `cls-hot` / `wallstreetcn-hot` | 雪球热股 / 财联社热门 / 华尔街见闻最热 |
+| `hackernews` / `producthunt` / `sspai` / `juejin` / `nowcoder` | HN / PH / 少数派 / 掘金 / 牛客 |
+| `hupu` / `steam` / `coolapk` / `freebuf` / `chongbuluo-hot` | 虎扑 / Steam / 酷安 / Freebuf / 虫部落 |
+| `github-trending-today` | GitHub Trending |
+
+### 🔄 更新（`Updated`，对应 /c/updated，NewsNow 官方更新列表）
+
+`freebuf`、`hackernews`、`kaopu`、`pcbeta-windows11`、`sputniknewscn`、`aihot`、`dongqiudi`、`producthunt`
+
+### 其他源（可放入任一栏目）
+
+`solidot`、`cankaoxiaoxi` 参考消息、`v2ex-share`、`chongbuluo-latest`、`mktnews-flash`、`wallstreetcn-news`、`fastbull-news`、`cls-depth` 财联社深度
+
+注意：`36kr`、`kuaishou`、`linuxdo`、`bilibili-hot-video`/`bilibili-ranking` 等源在该部署被禁用（服务端 500），请勿配置。
+
+## 推送效果
+
+企业微信群里收到的 markdown 消息（超长自动分批，跨批带「续」标记）：
+
+```
+## 📰 NewsBiu 新闻增量
+> 2026-11-09 12:58 · 3 个栏目 · 8 个来源 · 202 条新增
+### ⚡ 实时（90 条新增）
+**财联社电报（30 条新增）**
+1. [明新旭腾：水性超纤产品已进入量产阶段](https://www.cls.cn/detail/2528735) <font color="comment">12:38</font>
+2. ...
+**华尔街见闻快讯（30 条新增）**
+1. ...
+### 🔥 最热（62 条新增）
+**微博热点（30 条新增）**
+1. ...
+### 🔄 更新（50 条新增）
+**Hacker News（20 条新增）**
+1. ...
+```
 
 ## 命令
 
@@ -152,9 +189,9 @@ WantedBy=multi-user.target
 ## 增量原理
 
 1. 每次运行先调 `POST /api/s/entire` 批量取各源缓存，失败的源自动退回 `GET /api/s?id=x` 逐个获取（带重试）
-2. 与状态文件中已见过的新闻 ID 对比，得出本轮新增
+2. 与状态文件中已见过的新闻 ID 对比，得出本轮新增；同一源配置在多个栏目时只推送一次
 3. 有 `pubDate` 的源只保留 `LookbackHours` 窗口内的新闻；热榜类源（无时间戳）纯按 ID 去重
-4. 新增新闻按源分组渲染为 markdown，按 4096 字节限制拆批推送
+4. 新增新闻按「栏目 → 来源」两级分组渲染为 markdown，按 4096 字节限制拆批推送
 5. 全部推送成功才落盘状态；失败则保留旧状态，下一轮重发（宁可重复、不可漏发）
 6. 状态文件自动清理超过 `KeepStateDays` 的记录
 
